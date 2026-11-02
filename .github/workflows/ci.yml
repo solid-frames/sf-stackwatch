@@ -1,0 +1,67 @@
+# CI fuer sf-stackwatch (sf-cve-check)
+#
+# Laeuft automatisch bei jedem Push auf main und bei jedem Pull Request.
+# Von Hand starten: GitHub -> Actions -> CI -> "Run workflow".
+# Jeder Job laeuft auf einer frischen Wegwerf-VM von GitHub, ohne Zugriff auf
+# die Server und ohne echte Abfragen an CVE-Quellen (die Tests nutzen Beispielantworten).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # 3.12 = Ubuntu 24.04 auf den Servern, 3.14 = naechste Ubuntu-LTS
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: python3 -I test_sf_cve_check.py
+        run: python -I test_sf_cve_check.py
+
+  lint:
+    name: Syntax und Fehlersuche
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Python-Syntax (py_compile)
+        run: python -m py_compile sf-cve-check.py test_sf_cve_check.py
+      # pyflakes findet z. B. Tippfehler in Namen und ungenutzte Variablen,
+      # die sonst erst beim Ausfuehren auf dem Server auffallen.
+      - name: pyflakes
+        run: |
+          pip install --quiet pyflakes
+          python -m pyflakes sf-cve-check.py test_sf_cve_check.py
+      - name: systemd-Units (systemd-analyze verify)
+        run: bash tests/verify-units.sh
+
+  secrets:
+    name: Geheimnis-Scan (gitleaks)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact --verbose
