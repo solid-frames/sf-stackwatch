@@ -25,6 +25,17 @@ Die Prüfung dagegen verarbeitet fremde Daten aus dem Internet (HTML von nginx.o
 - **`sf-cve-check.service`** läuft als System-User `sf-cve-check` (angelegt über `sysusers.d`, ohne Login und Home), ohne Zugriff auf `/home`, ohne Capabilities, mit schreibgeschütztem System. Die Kuma-URL in `/etc/sf-cve-check.env` liest systemd vor dem Wechsel zum User; `sf-cve-check` selbst kann die Datei nicht lesen.
 - Fällt der Inventar-Lauf aus, prüft der zweite Lauf das letzte Inventar weiter (neue Lücken für den alten Stand) und meldet DOWN, sobald es älter als 36 h ist. Fehlt es ganz, meldet er sofort DOWN.
 
+## Vertrauensgrenze: eine kompromittierte Site
+
+Was wp-cli ausgibt, kommt aus der Site: `wp-config.php` und der Code der Site laufen dabei mit. Bei einer kompromittierten Site ist das fremder, womöglich feindlicher Text. Daraus folgt (Audit vom 03.11.2026 zu Commit `672ccc6`, behoben in 1.2):
+
+- **Nur Zeilen mit erwarteter Form übernehmen**, im Inventar-Lauf und beim Prüfen noch einmal (`clean_wp_rows`): Objekt, Slug `[A-Za-z0-9._-]`, Version ohne Leer- und Sonderzeichen, bekannter Status. Die Kern-Version muss allein in der letzten Zeile stehen. Verworfenes wird gezählt und gemeldet.
+- **Eine Site für sich:** Fehler beim Erfassen oder Prüfen einer Site landen als Problem dieser Site, die anderen laufen weiter. Vorher konnte ein Eintrag `[1]` die WordPress-Prüfung aller Sites abbrechen, und Kuma blieb grün.
+- **Unvollständig heißt DOWN:** Jeder Teil, der nicht oder nur teilweise geprüft wurde (Site übersprungen, Prüfschritt abgebrochen, Inventar-Teil ausgefallen, Inventar veraltet), steht oben im Bericht unter „Unvollständig geprüft“ und lässt Kuma DOWN melden. Lieber ein Alarm zu viel als eine still abgeschaltete Prüfung.
+- **wp-cli begrenzen:** höchstens 16 MB Ausgabe je Aufruf (Dateigrößen-Grenze für den Prozess), 180 s je Aufruf, 30 min für alle Sites zusammen (`WP_TOTAL_TIMEOUT`). Die Grenze gilt nur für wp-cli, nicht für apt oder dpkg.
+- **Slugs in URLs** werden vollständig kodiert (auch `/`, `?`, `#`), damit eine Site den angefragten Pfad bei WPVulnerability nicht verändern kann.
+- **Tokens bei Weiterleitungen:** Leitet eine Quelle auf einen anderen Host um, wird der `Authorization`-Header (GitHub, Wordfence) nicht mitgeschickt.
+
 ## Was geprüft wird und gegen welche Quelle
 
 | Bestandteil | Version aus | Quelle |

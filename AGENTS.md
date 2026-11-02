@@ -12,6 +12,8 @@ Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die T
 - Kuma-Push-URLs, API-Keys oder Tokens ins Repo, in Tickets, Logs oder Chats schreiben. Sie stehen nur in `/etc/sf-cve-check.env` (root, chmod 600).
 - Ausnahmen ohne Ablaufdatum oder für ganze Komponenten.
 - Ubuntu-Pakete gegen Upstream-Versionen prüfen (siehe ARCHITECTURE.md).
+- Ausgaben von wp-cli (oder anderen Daten aus den Sites) ungeprüft übernehmen. Sie können von einer kompromittierten Site stammen, siehe ARCHITECTURE.md, „Vertrauensgrenze“. Neue Felder bekommen eine Prüfung in `clean_wp_rows` und einen Test mit feindlicher Eingabe.
+- Einen Fehler in einem Teil der Prüfung nur als Hinweis notieren. Was nicht geprüft wurde, gehört nach `problems` und führt zu DOWN.
 
 **Immer:**
 
@@ -60,6 +62,7 @@ cat /var/lib/sf-cve-check/report-latest.txt
 - **Befund hinnehmen:** Zeile in `/etc/sf-cve-check.ignore` mit Ablaufdatum und Grund.
 - **nginx-Befund:** zuerst per `apt changelog nginx` bzw. CloudPanel-Changelog nachsehen, ob der Fix im `+clp`-Paket steckt, und ob das betroffene Modul genutzt wird.
 - **Bericht ansehen:** `/var/lib/sf-cve-check/report-latest.txt`, maschinenlesbar `report-latest.json`.
+- **Kuma meldet „unvollständig“:** Im Bericht oben unter „Unvollständig geprüft“ steht, welcher Teil fehlt. Bei „Einträge mit unerwarteter Form“ einer Site: die Site auf Kompromittierung prüfen, nicht die Meldung wegfiltern.
 - **Kuma meldet „Inventar … alt“ oder „nicht lesbar“:** Der root-Lauf ist ausgefallen. `systemctl status sf-cve-inventory` und `journalctl -u sf-cve-inventory`. Häufigster Grund: wp-cli einer Site schlägt fehl (steht als Warnung im Inventar) oder die Gruppe `sf-cve-check` fehlt.
 
 ## Stil

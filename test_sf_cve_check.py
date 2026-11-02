@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from contextlib import redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -221,7 +222,7 @@ class Base(unittest.TestCase):
     def evaluate(self, inv=None):
         cfg = sfc.Config()
         src = sfc.Sources(cfg)
-        fnd, notes = sfc.evaluate(cfg, json.loads(json.dumps(inv or INVENTORY)), src)
+        fnd, notes, self.problems = sfc.evaluate(cfg, json.loads(json.dumps(inv or INVENTORY)), src)
         return cfg, src, fnd, notes
 
 
@@ -459,13 +460,167 @@ class InventoryFile(unittest.TestCase):
 
         def fake(root, user, args):
             calls.append(args)
-            return None if "--skip-update-check" in args else [{"name": "x"}]
+            return None if "--skip-update-check" in args else [{"name": "x", "version": "1.0", "status": "active"}]
         sfc._wp_json = fake
         try:
-            self.assertEqual(sfc._wp_list("/r", "u", "plugin", "--fields=name"), [{"name": "x"}])
+            self.assertEqual(sfc._wp_list("/r", "u", "plugin", "--fields=name"),
+                             ([{"name": "x", "version": "1.0", "status": "active"}], 0))
         finally:
             sfc._wp_json = orig
         self.assertEqual(len(calls), 2)
+
+
+class AuditRun1(Base):
+    """Befunde aus dem Audit vom 03.11.2026 (Commit 672ccc6), als Tests nachgestellt."""
+
+    def hostile_inventory(self):
+        inv = json.loads(json.dumps(INVENTORY))
+        inv["wordpress"][0]["themes"] = [1]                       # Site A: kompromittiert
+        inv["wordpress"][0]["plugins"].append({"name": "x/../../core", "version": "1", "status": "active"})
+        return inv
+
+    def test_medium_hostile_site_does_not_hide_other_sites(self):
+        cfg, src, fnd, notes = self.evaluate(self.hostile_inventory())
+        # Site B (blueprint) mit verwundbarem Plugin wird trotzdem gefunden
+        self.assertIn("wp-plugin:burst-statistics:CVE-2026-22222", fnd.items)
+        # und Site A ebenfalls, soweit ihre Eintraege gueltig sind
+        self.assertIn("aerist.de (7.5.5)", fnd.items["wp-plugin:complianz-gdpr:CVE-2026-11111"]["where"])
+        self.assertTrue(any("aerist.de" in p and "unerwarteter Form" in p for p in self.problems))
+        self.assertFalse(any("x/../../core" in k for k in fnd.items))
+
+    def test_medium_incomplete_check_pushes_down(self):
+        inv_path = os.path.join(self.tmp, "inv.json")
+        data = dict(self.hostile_inventory(), collected_at=sfc.now_utc().isoformat(timespec="seconds"))
+        with open(inv_path, "w") as fh:
+            json.dump(data, fh)
+        sys.argv = ["sf-cve-check.py", "--inventory", inv_path, "--dry-run"]
+        pushes = []
+        orig = sfc.push
+        sfc.push = lambda url, status, msg, dry: pushes.append((status, msg)) or True
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                rc = sfc.main()
+        finally:
+            sfc.push = orig
+        self.assertEqual(rc, 2)
+        self.assertEqual(pushes[-1][0], "down")
+        self.assertIn("unvollstaendig", pushes[-1][1])
+        self.assertIn("== Unvollstaendig geprueft", out.getvalue())
+
+    def test_medium_broken_site_entries(self):
+        inv = json.loads(json.dumps(INVENTORY))
+        inv["wordpress"].insert(0, [1])                           # kein Objekt
+        inv["wordpress"].insert(0, {"site": "a/b", "core": "6.9"})  # boeser Name
+        cfg, src, fnd, notes = self.evaluate(inv)
+        self.assertIn("wp-plugin:burst-statistics:CVE-2026-22222", fnd.items)
+        self.assertEqual(sum("uebersprungen" in p for p in self.problems), 2)
+        inv["wordpress"] = {"kaputt": 1}
+        cfg, src, fnd, notes = self.evaluate(inv)
+        self.assertTrue(any("unerwartete Form" in p for p in self.problems))
+
+    def test_inventory_errors_become_problems(self):
+        inv = dict(INVENTORY, errors=["WordPress x: wp-cli fehlgeschlagen (rc 1), Site nicht geprueft"])
+        cfg, src, fnd, notes = self.evaluate(inv)
+        self.assertIn("WordPress x: wp-cli fehlgeschlagen (rc 1), Site nicht geprueft", self.problems)
+
+    def test_low_hostile_wp_output_does_not_crash_inventory(self):
+        outputs = {"core": (0, "PHP Warning: irgendwas\n6.9.1\n"),
+                   "plugin": (0, json.dumps([1, {"name": "ok-plugin", "version": "1.0", "status": "active"}])),
+                   "theme": (0, json.dumps({"kein": "array"}))}
+        orig = sfc._wp
+        sfc._wp = lambda root, user, args: outputs[args[0]]
+        try:
+            errors = []
+            site = sfc._wp_site("/home/a/htdocs/a.de", "a", "--fields=x", errors)
+        finally:
+            sfc._wp = orig
+        self.assertEqual(site["core"], "6.9.1")
+        self.assertEqual([p["name"] for p in site["plugins"]], ["ok-plugin"])
+        self.assertEqual(site["themes"], [])
+        self.assertEqual(len(errors), 1)
+        # Kern-Version mit fremdem Text in der letzten Zeile: Site wird nicht erfasst, aber gemeldet
+        sfc._wp = lambda root, user, args: (0, "6.9.1 <script>")
+        try:
+            errors = []
+            self.assertIsNone(sfc._wp_site("/home/a/htdocs/a.de", "a", "--fields=x", errors))
+        finally:
+            sfc._wp = orig
+        self.assertIn("Site nicht geprueft", errors[0])
+
+    def test_low_one_site_exception_keeps_others(self):
+        tmp = tempfile.mkdtemp()
+        for name in ("a.de", "b.de"):
+            os.makedirs(os.path.join(tmp, name))
+            open(os.path.join(tmp, name, "wp-config.php"), "w").close()
+        os.environ["WP_GLOB"] = os.path.join(tmp, "*", "wp-config.php")
+        orig = sfc._wp_site
+
+        def boom(root, user, fields, errors):
+            if root.endswith("a.de"):
+                raise AttributeError("x")
+            return {"site": "b.de", "core": "6.9.1", "plugins": [], "themes": []}
+        sfc._wp_site = boom
+        try:
+            errors = []
+            sites = sfc.inv_wordpress(sfc.Config(), [], errors)
+        finally:
+            sfc._wp_site = orig
+            os.environ.pop("WP_GLOB")
+        self.assertEqual([s["site"] for s in sites], ["b.de"])
+        self.assertTrue(any("a.de" in e and "abgebrochen" in e for e in errors))
+
+    def test_wp_time_budget(self):
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, "a.de"))
+        open(os.path.join(tmp, "a.de", "wp-config.php"), "w").close()
+        os.environ.update({"WP_GLOB": os.path.join(tmp, "*", "wp-config.php"), "WP_TOTAL_TIMEOUT": "-1"})
+        try:
+            errors = []
+            self.assertEqual(sfc.inv_wordpress(sfc.Config(), [], errors), [])
+        finally:
+            os.environ.pop("WP_GLOB")
+            os.environ.pop("WP_TOTAL_TIMEOUT")
+        self.assertTrue(any("Zeitbudget" in e for e in errors))
+
+    def test_collect_part_failure(self):
+        orig = sfc.inv_containers
+        sfc.inv_containers = lambda: 1 / 0
+        try:
+            inv = sfc.collect_inventory(sfc.Config(), with_wp=False)
+        finally:
+            sfc.inv_containers = orig
+        self.assertEqual(inv["containers"], [])
+        self.assertTrue(inv["packages"])
+        self.assertIn("Inventar Container abgebrochen (ZeroDivisionError)", inv["errors"])
+
+
+class AuditObservations(unittest.TestCase):
+    def test_output_limit(self):
+        rc, out = sfc.run([sys.executable, "-c", "print('x' * 100000)"], max_bytes=1000)
+        self.assertEqual((rc, out), (125, ""))
+        rc, out = sfc.run([sys.executable, "-c", "print('ok')"])
+        self.assertEqual((rc, out.strip()), (0, "ok"))
+        self.assertEqual(sfc.run(["gibt-es-nicht-xyz"])[0], 127)
+        self.assertEqual(sfc.run([sys.executable, "-c", "import time; time.sleep(5)"], timeout=1)[0], 124)
+
+    def test_slug_cannot_change_path(self):
+        self.assertEqual(sfc.wpv_url("plugin", "a/../../core/6.0"),
+                         "https://www.wpvulnerability.net/plugin/a%2F..%2F..%2Fcore%2F6.0/")
+        self.assertEqual(sfc.wpv_url("plugin", "x?y#z"), "https://www.wpvulnerability.net/plugin/x%3Fy%23z/")
+        rows, bad = sfc.clean_wp_rows([{"name": "a/b", "version": "1"}, {"name": "ok", "version": "1 2"},
+                                       {"name": "ok", "version": "1.0", "status": "evil"},
+                                       {"name": "gut", "version": "1.0", "status": "active", "update": "x"}])
+        self.assertEqual((len(rows), bad), (1, 3))
+        self.assertNotIn("update", rows[0])
+
+    def test_redirect_drops_token_on_foreign_host(self):
+        h = sfc._NoAuthOnForeignRedirect()
+        req = urllib.request.Request("https://api.github.com/repos/a/b", headers={"Authorization": "Bearer geheim"})
+        new = h.redirect_request(req, None, 302, "Found", {}, "https://evil.example/x")
+        self.assertFalse(new.has_header("Authorization"))
+        new = h.redirect_request(req, None, 302, "Found", {}, "https://api.github.com/repositories/1")
+        self.assertEqual(new.get_header("Authorization"), "Bearer geheim")
 
 
 if __name__ == "__main__":
