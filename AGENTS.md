@@ -17,7 +17,7 @@ Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die T
 
 **Immer:**
 
-- Vor jedem Commit: `python3 -I test_sf_cve_check.py`.
+- Vor jedem Commit: `python3 -I test_sf_cve_check.py`. Dieselben Tests laufen zusätzlich bei jedem Push und Pull Request auf GitHub (`.github/workflows/ci.yml`, mit pyflakes und Prüfung der systemd-Units).
 - Bei einer Änderung am Skript die Version im Kopf hochzählen (`Version: x.y - Stand JJJJ-MM-TT (kurzer Grund)`).
 - Neue Quelle oder neues Container-Image: Tabelle `SERVICES` bzw. `IMAGES` ergänzen, Beispielantwort im echten Format in den Tests.
 - Nach Änderungen auf dem Server erst `--dry-run`.
