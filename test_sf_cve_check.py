@@ -367,10 +367,12 @@ class Evaluate(Base):
 
 
 class MainRun(Base):
-    def _main(self, *args):
+    def _main(self, *args, collected_at=None, write=True):
         inv = os.path.join(self.tmp, "inv.json")
-        with open(inv, "w") as fh:
-            json.dump(INVENTORY, fh)
+        if write:
+            data = dict(INVENTORY, collected_at=collected_at or sfc.now_utc().isoformat(timespec="seconds"))
+            with open(inv, "w") as fh:
+                json.dump(data, fh)
         sys.argv = ["sf-cve-check.py", "--inventory", inv] + list(args)
         pushes = []
         orig_push = sfc.push
@@ -411,6 +413,59 @@ class MainRun(Base):
         rc, out, pushes = self._main()
         self.assertEqual(pushes[-1][0], "down")
         self.assertIn("openssl", pushes[-1][1])
+
+    def test_stale_inventory(self):
+        rc, out, pushes = self._main(collected_at="2026-01-01T00:00:00+00:00")
+        self.assertEqual(rc, 2)
+        self.assertEqual(pushes[-1][0], "down")
+        self.assertIn("sf-cve-inventory", pushes[-1][1])
+        self.assertIn("h alt", out)                     # steht auch im Bericht
+        # danach frisches Inventar: wieder normal
+        rc, out, pushes = self._main()
+        self.assertEqual(rc, 1)
+
+    def test_missing_inventory(self):
+        rc, out, pushes = self._main(write=False)
+        self.assertEqual(rc, 2)
+        self.assertEqual(pushes[-1][0], "down")
+        self.assertIn("Inventar nicht lesbar", pushes[-1][1])
+
+
+class InventoryFile(unittest.TestCase):
+    def test_write_inventory(self):
+        import grp as _grp
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "inventory.json")
+        group = _grp.getgrgid(os.getgid()).gr_name
+        sfc.write_inventory({"host": "x", "packages": []}, path, group)
+        st = os.stat(path)
+        self.assertEqual(st.st_mode & 0o777, 0o640)
+        self.assertEqual(st.st_gid, os.getgid())
+        self.assertEqual(json.load(open(path))["host"], "x")
+        self.assertEqual(os.listdir(tmp), ["inventory.json"])   # keine Reste
+        with self.assertRaises(KeyError):
+            sfc.write_inventory({}, path, "gruppe-gibt-es-nicht")
+        self.assertEqual(os.listdir(tmp), ["inventory.json"])
+
+    def test_age(self):
+        now = sfc.now_utc()
+        self.assertLess(sfc.inventory_age_hours({"collected_at": now.isoformat()}, now), 0.01)
+        self.assertIsNone(sfc.inventory_age_hours({}, now))
+        self.assertGreater(sfc.inventory_age_hours({"collected_at": "2026-01-01T00:00:00"}, now), 1000)
+
+    def test_wp_list_fallback(self):
+        calls = []
+        orig = sfc._wp_json
+
+        def fake(root, user, args):
+            calls.append(args)
+            return None if "--skip-update-check" in args else [{"name": "x"}]
+        sfc._wp_json = fake
+        try:
+            self.assertEqual(sfc._wp_list("/r", "u", "plugin", "--fields=name"), [{"name": "x"}])
+        finally:
+            sfc._wp_json = orig
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

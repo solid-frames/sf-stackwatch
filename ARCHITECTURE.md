@@ -2,7 +2,28 @@
 
 Stand: 02.11.2026
 
-`sf-cve-check.py` läuft einmal am Tag als root auf dem Web-Server und auf dem Log-Server. Es liest aus, was installiert ist, gleicht das mit öffentlichen Quellen ab und meldet an einen Push-Monitor in Kuma (je Host einer, `CVE | <host>`). Es installiert und ändert nichts. Wie die Server aufgebaut sind, steht im Repo `cloudpanel-wp-vhost`.
+`sf-cve-check.py` läuft einmal am Tag auf dem Web-Server und auf dem Log-Server. Es liest aus, was installiert ist, gleicht das mit öffentlichen Quellen ab und meldet an einen Push-Monitor in Kuma (je Host einer, `CVE | <host>`). Es installiert und ändert nichts. Wie die Server aufgebaut sind, steht im Repo `cloudpanel-wp-vhost`.
+
+## Rechte: zwei Läufe
+
+```mermaid
+flowchart LR
+    T["sf-cve-check.timer<br/>08:10"] --> C
+    C -. "startet vorher" .-> I
+    I["sf-cve-inventory.service<br/>root, Netz nur localhost"] -->|"inventory.json<br/>root:sf-cve-check 0640"| F[("/var/lib/sf-cve-inventory")]
+    F --> C["sf-cve-check.service<br/>User sf-cve-check, ohne /home"]
+    C -->|nur lesend| Q["Quellen im Internet"]
+    C --> R[("/var/lib/sf-cve-check<br/>Bericht, Zustand")]
+    C --> K["Kuma, syslog"]
+```
+
+Für das Inventar braucht es root: wp-cli muss als jeweiliger Site-User laufen (`runuser`), die Site-Ordner sind für andere User gesperrt, und `docker ps` braucht den Docker-Socket. Ein Service-User mit sudo für wp-cli oder in der Gruppe `docker` wäre gleichwertig zu root (wp-cli führt beliebigen PHP-Code aus, `docker` ist root-gleich) und brächte nichts.
+
+Die Prüfung dagegen verarbeitet fremde Daten aus dem Internet (HTML von nginx.org, JSON mehrerer APIs). Das soll nie mit root-Rechten passieren. Deshalb:
+
+- **`sf-cve-inventory.service`** läuft als root, darf aber per Netz nur localhost erreichen (`IPAddressDeny=any`, `IPAddressAllow=localhost`; WordPress braucht die Datenbank auf `127.0.0.1`). wp-cli fragt dabei keine Updates im Netz ab (`--skip-update-check`); die Update-Infos stammen aus dem Zwischenspeicher, den WordPress selbst zweimal am Tag auffrischt. Es schreibt das Inventar atomar als `root:sf-cve-check`, Modus 0640.
+- **`sf-cve-check.service`** läuft als System-User `sf-cve-check` (angelegt über `sysusers.d`, ohne Login und Home), ohne Zugriff auf `/home`, ohne Capabilities, mit schreibgeschütztem System. Die Kuma-URL in `/etc/sf-cve-check.env` liest systemd vor dem Wechsel zum User; `sf-cve-check` selbst kann die Datei nicht lesen.
+- Fällt der Inventar-Lauf aus, prüft der zweite Lauf das letzte Inventar weiter (neue Lücken für den alten Stand) und meldet DOWN, sobald es älter als 36 h ist. Fehlt es ganz, meldet er sofort DOWN.
 
 ## Was geprüft wird und gegen welche Quelle
 
@@ -53,8 +74,12 @@ Linear statt Kuma (Ticket je relevantem Befund, Schließen bei Behebung), Export
 
 | Repo | Server | Wirkung |
 |---|---|---|
-| `sf-cve-check.py` | beide Server `/usr/local/sbin/` | Prüfung, nur lesend |
-| `sf-cve-check.service`, `.timer` | beide Server `/etc/systemd/system/` | täglich ca. 08:10–08:25 |
+| `sf-cve-check.py` | beide Server `/usr/local/sbin/` | Inventar und Prüfung, nur lesend |
+| `sf-cve-check.sysusers` | beide Server `/etc/sysusers.d/sf-cve-check.conf` | System-User `sf-cve-check` |
+| `sf-cve-inventory.service` | beide Server `/etc/systemd/system/` | Inventar als root, ohne Internet |
+| `sf-cve-check.service`, `.timer` | beide Server `/etc/systemd/system/` | Prüfung als `sf-cve-check`, täglich ca. 08:10–08:25 |
+| | `/var/lib/sf-cve-inventory/inventory.json` | Inventar (root:sf-cve-check, 0640) |
+| | `/var/lib/sf-cve-check/` | Bericht, Zustand, Wordfence-Zwischenspeicher |
 | `sf-cve-check.env.example` | beide Server `/etc/sf-cve-check.env` | Vorlage, Kuma-Push-URL nur auf dem Server |
 | `sf-cve-check.ignore.example` | beide Server `/etc/sf-cve-check.ignore` | bewusste, befristete Ausnahmen |
 | `test_sf_cve_check.py` | nur Repo | Tests ohne Netz |

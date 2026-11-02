@@ -6,7 +6,9 @@ Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die T
 
 **Nie:**
 
-- Das Skript etwas am System ändern lassen (Updates, Konfiguration, Dateien außerhalb von `/var/lib/sf-cve-check/`). Es liest nur.
+- Das Skript etwas am System ändern lassen (Updates, Konfiguration, Dateien außerhalb von `/var/lib/sf-cve-inventory/` und `/var/lib/sf-cve-check/`). Es liest nur.
+- Den Inventar-Lauf (root) ins Internet lassen oder den Prüf-Lauf (Netz) als root starten. Die Trennung ist der Grund für zwei Units, siehe ARCHITECTURE.md, „Rechte“.
+- Dem User `sf-cve-check` Rechte geben (Gruppen `docker`, `sudo`, Site-Gruppen). Er braucht nur das Inventar.
 - Kuma-Push-URLs, API-Keys oder Tokens ins Repo, in Tickets, Logs oder Chats schreiben. Sie stehen nur in `/etc/sf-cve-check.env` (root, chmod 600).
 - Ausnahmen ohne Ablaufdatum oder für ganze Komponenten.
 - Ubuntu-Pakete gegen Upstream-Versionen prüfen (siehe ARCHITECTURE.md).
@@ -23,27 +25,42 @@ Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die T
 Auf **jedem** Server (Web-Server und Log-Server), als root:
 
 ```bash
+install -m 644 sf-cve-check.sysusers /etc/sysusers.d/sf-cve-check.conf
+systemd-sysusers /etc/sysusers.d/sf-cve-check.conf          # legt den System-User sf-cve-check an
 install -m 755 sf-cve-check.py /usr/local/sbin/
-install -m 644 sf-cve-check.service sf-cve-check.timer /etc/systemd/system/
+install -m 644 sf-cve-inventory.service sf-cve-check.service sf-cve-check.timer /etc/systemd/system/
 install -m 600 -o root -g root sf-cve-check.env.example /etc/sf-cve-check.env   # dann Push-URL aus Kuma eintragen
 install -m 644 sf-cve-check.ignore.example /etc/sf-cve-check.ignore
 systemctl daemon-reload
-/usr/local/sbin/sf-cve-check.py --inventory-only | less    # was das Skript auf diesem Host findet
-set -a; . /etc/sf-cve-check.env; set +a; /usr/local/sbin/sf-cve-check.py --dry-run
+systemd-analyze security sf-cve-check.service | tail -1     # Bewertung der Haertung, zur Kontrolle
+
+# 1. Inventar als root sammeln (ohne Internet) und ansehen
+systemctl start sf-cve-inventory.service
+journalctl -u sf-cve-inventory -n 5 --no-pager
+python3 -m json.tool /var/lib/sf-cve-inventory/inventory.json | less
+
+# 2. Pruefung als sf-cve-check, erst ohne Meldung
+systemd-run --wait --pipe -p User=sf-cve-check -p EnvironmentFile=/etc/sf-cve-check.env \
+  /usr/bin/python3 -I /usr/local/sbin/sf-cve-check.py --inventory /var/lib/sf-cve-inventory/inventory.json --dry-run
+
+# 3. Scharf schalten
 systemctl enable --now sf-cve-check.timer
+systemctl start sf-cve-check.service                        # einmal sofort, startet das Inventar mit
 journalctl -t sf-cve-check -n 20 --no-pager
 cat /var/lib/sf-cve-check/report-latest.txt
 ```
 
+- Der Timer startet nur `sf-cve-check.service`; der holt `sf-cve-inventory.service` vorher selbst dazu. Das Inventar hat keinen eigenen Timer.
 - Den Kuma-Monitor (`CVE | <host>`, Typ Push, Heartbeat 93600 s) erst aktivieren, wenn der Timer läuft.
 - `--dry-run` meldet nichts an Kuma, schreibt keinen Zustand, keinen Bericht und nichts ins syslog.
-- Ohne root fehlen die WordPress-Sites der anderen Benutzer. Das Skript warnt dann im Bericht, statt still „nichts gefunden“ zu melden.
+- Schritt 2 ist nicht dasselbe wie der Lauf über die Unit (dort zusätzlich `ProtectHome` usw.), zeigt aber, ob User, Rechte und Quellen passen.
 
 ## Typische Aufgaben
 
 - **Befund hinnehmen:** Zeile in `/etc/sf-cve-check.ignore` mit Ablaufdatum und Grund.
 - **nginx-Befund:** zuerst per `apt changelog nginx` bzw. CloudPanel-Changelog nachsehen, ob der Fix im `+clp`-Paket steckt, und ob das betroffene Modul genutzt wird.
 - **Bericht ansehen:** `/var/lib/sf-cve-check/report-latest.txt`, maschinenlesbar `report-latest.json`.
+- **Kuma meldet „Inventar … alt“ oder „nicht lesbar“:** Der root-Lauf ist ausgefallen. `systemctl status sf-cve-inventory` und `journalctl -u sf-cve-inventory`. Häufigster Grund: wp-cli einer Site schlägt fehl (steht als Warnung im Inventar) oder die Gruppe `sf-cve-check` fehlt.
 
 ## Stil
 
