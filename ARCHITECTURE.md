@@ -41,7 +41,13 @@ In `/etc/sf-cve-check.ignore`, immer mit Ablaufdatum (Vorlage `sf-cve-check.igno
 
 ## Geplant
 
-Linear statt Kuma (Ticket je relevantem Befund, Schließen bei Behebung), Export des Stacks für Claude, eine versionierte Datei für Komponenten, die das Skript nicht selbst sieht (Cloudflare, Hostinger). Ein Dienst mit Datenbank, Mandanten und Dashboard wurde erwogen und verworfen: für zwei Server und eine Person zu viel Pflege für den Nutzen.
+Linear statt Kuma (Ticket je relevantem Befund, Schließen bei Behebung), Export des Stacks für Claude, eine versionierte Datei für Komponenten, die das Skript nicht selbst sieht (Cloudflare, Hostinger).
+
+## Entscheidungen
+
+- **Kein Dienst mit Datenbank, Mandanten und Dashboard** (02.11.2026): für zwei Server und eine Person zu viel Pflege für den Nutzen. Befreundete Unternehmen mit reinem Managed-Stack sind mit Dependabot besser bedient.
+- **Keine eigene API und kein MCP-Server** (02.11.2026): nicht nötig, das Skript läuft lokal auf den Servern.
+- **MainWP (`main.gvmnet.de`) nicht angebunden** (02.11.2026): MainWP verwaltet nur Sites auf dem CloudPanel-Server, und die liest das Skript direkt per wp-cli. Die MainWP-API brächte nichts dazu.
 
 ## Dateien: Repo und Server
 
