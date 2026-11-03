@@ -30,8 +30,9 @@ jobs:
       matrix:
         python: ["3.12", "3.14"]
     steps:
+
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: python3 -I test_sf_cve_check.py
@@ -41,8 +42,9 @@ jobs:
     name: Syntax und Fehlersuche
     runs-on: ubuntu-24.04
     steps:
+
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Python-Syntax (py_compile)
