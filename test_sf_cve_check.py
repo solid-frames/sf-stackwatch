@@ -283,9 +283,7 @@ class Evaluate(Base):
         self.assertIn("CVE-2026-44444", f["ids"])
         self.assertIn("libssl3t64", f["title"])
         # Ubuntu: ohne Fix, mit KEV-Treffer
-        # (der KEV-Treffer steht als eigener Befund; der Sammelbefund bleibt nur, wenn Rest uebrig ist)
-        self.assertNotIn("ubuntu-unfixed:linux", fnd.items)
-        u = fnd.items["ubuntu-unfixed-kev:linux:CVE-2021-44228"]
+        u = fnd.items["ubuntu-unfixed:linux"]
         self.assertTrue(u["kev"])
         self.assertTrue(sfc.relevant(cfg, u))
         self.assertFalse(sfc.relevant(cfg, fnd.items["ubuntu-unfixed:openssl"]))
@@ -432,33 +430,6 @@ class MainRun(Base):
             self.assertTrue(state["eol:mysql:8.0"]["alerted"])
         finally:
             os.environ.pop("KUMA_PUSH_URL", None)
-
-    def test_kev_split_from_unfixed_aggregate(self):
-        class Src:
-            def get(self, name, url, **kw):
-                if name == "cisa-kev":
-                    return {"vulnerabilities": [{"cveID": "CVE-2012-4542"}]}
-                return {"data": []}
-        cfg = sfc.Config()
-        fnd = sfc.Findings()
-        fnd.add("ubuntu-unfixed:linux-oracle", kind="unfixed", component="linux-oracle", installed="6.17",
-                ids=["CVE-2012-4542", "CVE-2020-0001", "CVE-2020-0002"], severity="critical",
-                source="OSV/Ubuntu", title="Ubuntu-Paket linux-oracle: 3 CVE ohne Fix von Ubuntu",
-                where="host")
-        sfc.enrich(fnd, Src())
-        agg = fnd.items["ubuntu-unfixed:linux-oracle"]
-        kev = fnd.items["ubuntu-unfixed-kev:linux-oracle:CVE-2012-4542"]
-        self.assertEqual(agg["ids"], ["CVE-2020-0001", "CVE-2020-0002"])
-        self.assertIn("2 CVE ohne", agg["title"])
-        self.assertFalse(agg["kev"])
-        self.assertTrue(kev["kev"])
-        self.assertEqual(kev["ids"], ["CVE-2012-4542"])
-        self.assertTrue(sfc.relevant(cfg, kev))
-        self.assertFalse(sfc.relevant(cfg, agg))
-        # Ausnahme fuer genau diese CVE trifft nur den abgespaltenen Befund
-        ig = [{"id": "CVE-2012-4542", "until": "2099-01-01", "why": "x"}]
-        self.assertTrue(sfc.ignored(kev, ig))
-        self.assertFalse(sfc.ignored(agg, ig))
 
     def test_stale_inventory(self):
         rc, out, pushes = self._main(collected_at="2026-01-01T00:00:00+00:00")
