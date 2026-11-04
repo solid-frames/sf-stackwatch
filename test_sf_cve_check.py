@@ -617,6 +617,24 @@ class AuditObservations(unittest.TestCase):
         self.assertEqual((len(rows), bad), (1, 3))
         self.assertNotIn("update", rows[0])
 
+    def test_wp_must_use_without_version(self):
+        rows, bad = sfc.clean_wp_rows([
+            {"name": "sf-autoupdate", "version": "", "status": "must-use"},
+            {"name": "object-cache", "version": "", "status": "dropin"},
+            {"name": "leer", "version": "", "status": "active"},
+            {"name": "ohne", "version": "", "status": None}])
+        self.assertEqual((sorted(r["name"] for r in rows), bad), (["object-cache", "sf-autoupdate"], 2))
+
+    def test_old_kernel_packages(self):
+        run = "6.8.0-147-generic"
+        for name in ("linux-image-6.8.0-139-generic", "linux-headers-6.8.0-139", "linux-modules-6.8.0-139-generic",
+                     "linux-tools-6.8.0-139"):
+            self.assertTrue(sfc.old_kernel_abi(name, run), name)
+        for name in ("linux-image-6.8.0-147-generic", "linux-headers-6.8.0-147", "linux-generic", "linux-libc-dev",
+                     "openssl"):
+            self.assertFalse(sfc.old_kernel_abi(name, run), name)
+        self.assertFalse(sfc.old_kernel_abi("linux-image-6.8.0-139-generic", ""))
+
     def test_redirect_drops_token_on_foreign_host(self):
         h = sfc._NoAuthOnForeignRedirect()
         req = urllib.request.Request("https://api.github.com/repos/a/b", headers={"Authorization": "Bearer geheim"})
