@@ -27,6 +27,7 @@ Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die T
 Auf **jedem** Server (Web-Server und Log-Server), als root:
 
 ```bash
+mkdir -p /etc/sysusers.d                                    # fehlt auf manchen Servern (z.B. dem Web-Server)
 install -m 644 sf-cve-check.sysusers /etc/sysusers.d/sf-cve-check.conf
 systemd-sysusers /etc/sysusers.d/sf-cve-check.conf          # legt den System-User sf-cve-check an
 install -m 755 sf-cve-check.py /usr/local/sbin/
