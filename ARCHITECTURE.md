@@ -93,4 +93,5 @@ Linear statt Kuma (Ticket je relevantem Befund, Schließen bei Behebung), Export
 | | `/var/lib/sf-cve-check/` | Bericht, Zustand, Wordfence-Zwischenspeicher |
 | `sf-cve-check.env.example` | beide Server `/etc/sf-cve-check.env` | Vorlage, Kuma-Push-URL nur auf dem Server |
 | `sf-cve-check.ignore.example` | beide Server `/etc/sf-cve-check.ignore` | bewusste, befristete Ausnahmen |
-| `test_sf_cve_check.py` | nur Repo | Tests ohne Netz |
+| `sf-cve` | beide Server `/usr/local/bin/` | Installation, Update, Start und Status (Shell) |
+| `test_sf_cve_check.py`, `tests/` | nur Repo | Tests ohne Netz |

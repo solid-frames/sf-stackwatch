@@ -57,6 +57,11 @@ jobs:
           python -m pyflakes sf-cve-check.py test_sf_cve_check.py
       - name: systemd-Units (systemd-analyze verify)
         run: bash tests/verify-units.sh
+      # shellcheck ist auf den GitHub-Runnern vorinstalliert
+      - name: shellcheck (sf-cve, tests)
+        run: shellcheck sf-cve tests/*.sh
+      - name: sf-cve install im Wegwerf-Verzeichnis
+        run: bash tests/test-sf-cve.sh
 
   secrets:
     name: Geheimnis-Scan (gitleaks)

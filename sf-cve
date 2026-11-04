@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+#
+# sf-cve - SOLID FRAMES
+# Version: 1.0 - Stand 2026-11-04 (Einfuehrung: Installation und Bedienung von sf-cve-check)
+#
+# Hilfsprogramm fuer sf-cve-check auf einem Server (als root). Es installiert die Dateien aus
+# dem Repo, startet Laeufe und zeigt den Stand. Es aendert nichts am System ausser den
+# Dateien von sf-cve-check selbst und fasst die Geheimnisse nicht an: /etc/sf-cve-check.env
+# (Kuma-Push-URL) und /etc/sf-cve-check.ignore werden nie ueberschrieben, wenn sie existieren.
+#
+# Aufruf (Details: sf-cve help):
+#   sf-cve install [Ordner]   Dateien aus Ordner (Standard: aktueller Ordner) installieren oder
+#                             aktualisieren. Aus dem Repo-Ordner: bash sf-cve install
+#   sf-cve enable             Timer aktivieren (nur mit gesetzter KUMA_PUSH_URL)
+#   sf-cve run                Inventar und Pruefung jetzt starten, Fortschritt anzeigen
+#   sf-cve dry-run            Pruefung ohne Meldung und ohne Schreiben (Inventar muss da sein)
+#   sf-cve status             Version, Timer, Inventar, letzter Lauf, Ausnahmen
+#   sf-cve report             letzten Bericht anzeigen
+#   sf-cve whitelist          Ausnahmen (/etc/sf-cve-check.ignore) im Editor oeffnen und pruefen
+#   sf-cve settings           Einstellungen (/etc/sf-cve-check.env) im Editor oeffnen und pruefen
+#
+# Nur fuer Tests: SF_CVE_PREFIX=/tmp/x stellt allen Pfaden das Verzeichnis voran und ueberspringt
+# root-Pruefung und systemctl (tests/test-sf-cve.sh).
+set -euo pipefail
+
+P="${SF_CVE_PREFIX:-}"
+SBIN="$P/usr/local/sbin"
+BIN="$P/usr/local/bin"
+UNITS="$P/etc/systemd/system"
+SYSUSERS="$P/etc/sysusers.d/sf-cve-check.conf"
+ENVF="$P/etc/sf-cve-check.env"
+IGNF="$P/etc/sf-cve-check.ignore"
+INV="$P/var/lib/sf-cve-inventory/inventory.json"
+STATE="$P/var/lib/sf-cve-check"
+
+FILES=(sf-cve sf-cve-check.py sf-cve-check.sysusers sf-cve-inventory.service
+       sf-cve-check.service sf-cve-check.timer sf-cve-check.env.example sf-cve-check.ignore.example)
+
+die() { echo "Fehler: $*" >&2; exit 1; }
+
+testmode() { [ -n "$P" ]; }
+
+need_root() {
+    testmode && return 0
+    [ "$(id -u)" -eq 0 ] || die "als root ausfuehren (sudo -i)"
+}
+
+installed_version() {
+    local f="$SBIN/sf-cve-check.py"
+    [ -r "$f" ] || { echo "-"; return; }
+    sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$f" | head -1
+}
+
+kuma_set() {
+    [ -r "$ENVF" ] && grep -q '^KUMA_PUSH_URL=.' "$ENVF"
+}
+
+cmd_install() {
+    need_root
+    local src="${1:-$PWD}" f
+    for f in "${FILES[@]}"; do
+        [ -f "$src/$f" ] || die "$src/$f fehlt (Ordner mit allen Dateien des Repos angeben)"
+    done
+    python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$src/sf-cve-check.py" \
+        || die "sf-cve-check.py hat Syntaxfehler, nichts installiert"
+
+    local old new
+    old="$(installed_version)"
+    new="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$src/sf-cve-check.py" | head -1)"
+
+    install -d -m 755 "$SBIN" "$BIN" "$UNITS" "$(dirname "$SYSUSERS")"
+    install -m 644 "$src/sf-cve-check.sysusers" "$SYSUSERS"
+    testmode || systemd-sysusers "$SYSUSERS"
+    install -m 755 "$src/sf-cve-check.py" "$SBIN/sf-cve-check.py"
+    install -m 644 "$src/sf-cve-inventory.service" "$src/sf-cve-check.service" \
+        "$src/sf-cve-check.timer" "$UNITS/"
+    if [ "$(readlink -f "$src/sf-cve")" != "$(readlink -f "$BIN/sf-cve")" ]; then
+        install -m 755 "$src/sf-cve" "$BIN/sf-cve"
+    fi
+
+    # Geheimnisse und eigene Ausnahmen nie ueberschreiben
+    if [ -e "$ENVF" ]; then
+        chmod 600 "$ENVF"
+        echo "behalten:  $ENVF (nicht ueberschrieben)"
+    else
+        install -m 600 "$src/sf-cve-check.env.example" "$ENVF"
+        testmode || chown root:root "$ENVF"
+        echo "angelegt:  $ENVF (KUMA_PUSH_URL eintragen)"
+    fi
+    if [ -e "$IGNF" ]; then
+        echo "behalten:  $IGNF (nicht ueberschrieben)"
+    else
+        install -m 644 "$src/sf-cve-check.ignore.example" "$IGNF"
+        echo "angelegt:  $IGNF"
+    fi
+
+    testmode || systemctl daemon-reload
+    echo "sf-cve-check: Version $old -> $new"
+    if ! testmode; then
+        echo "Haertung:  $(systemd-analyze security sf-cve-check.service 2>/dev/null | tail -1)"
+    fi
+    if ! kuma_set; then
+        echo "Hinweis:   KUMA_PUSH_URL fehlt noch in $ENVF"
+    fi
+    echo "Weiter:    sf-cve dry-run, danach sf-cve enable"
+}
+
+cmd_enable() {
+    need_root
+    kuma_set || die "KUMA_PUSH_URL fehlt in $ENVF, sonst gaebe es nie einen Alarm"
+    systemctl enable --now sf-cve-check.timer
+    systemctl list-timers sf-cve-check.timer --no-pager
+}
+
+busy() {
+    systemctl is-active --quiet sf-cve-inventory.service \
+        || systemctl is-active --quiet sf-cve-check.service \
+        || systemctl list-jobs --no-legend 2>/dev/null | grep -q 'sf-cve'
+}
+
+cmd_run() {
+    need_root
+    systemctl start --no-block sf-cve-check.service
+    echo "gestartet (Strg-C beendet nur die Anzeige, der Lauf geht weiter)"
+    sleep 2
+    local t=0
+    while busy; do
+        sleep 5
+        t=$((t + 5))
+        printf '\r%d s ' "$t"
+    done
+    echo
+    journalctl -t sf-cve-check -n 15 --no-pager
+    echo "Ergebnis: $(systemctl show -p Result --value sf-cve-check.service)"
+}
+
+cmd_dry_run() {
+    need_root
+    [ -r "$INV" ] || die "Inventar fehlt, zuerst: sf-cve run"
+    systemd-run --wait --pipe -p User=sf-cve-check -p "EnvironmentFile=$ENVF" \
+        /usr/bin/python3 -I "$SBIN/sf-cve-check.py" --inventory "$INV" --dry-run
+}
+
+ago() {   # Datei -> "vor N h" oder "-"
+    local f="$1"
+    [ -e "$f" ] || { echo "-"; return; }
+    echo "vor $(( ( $(date +%s) - $(stat -c %Y "$f") ) / 3600 )) h"
+}
+
+cmd_status() {
+    need_root
+    echo "Version:        $(installed_version)"
+    if ! testmode; then
+        echo "Timer:          $(systemctl is-enabled sf-cve-check.timer 2>/dev/null || echo aus), naechster Lauf: $(systemctl show sf-cve-check.timer -p NextElapseUSecRealtime --value 2>/dev/null || echo '?')"
+    fi
+    if kuma_set; then echo "Kuma-URL:       gesetzt"; else echo "Kuma-URL:       FEHLT"; fi
+    echo "Inventar:       $(ago "$INV")"
+    echo "Letzter Bericht: $(ago "$STATE/report-latest.txt")"
+    if ! testmode; then
+        echo "Letzter Lauf:   $(journalctl -t sf-cve-check --no-pager 2>/dev/null | grep 'Lauf fertig' | tail -1 | cut -c1-160 || true)"
+    fi
+    local n=0
+    if [ -r "$IGNF" ]; then
+        n="$(grep -cv '^[[:space:]]*\(#\|$\)' "$IGNF" || true)"
+    fi
+    echo "Ausnahmen:      $n Zeile(n) in $IGNF"
+    if [ -e "$P/var/run/reboot-required" ]; then echo "Neustart:       noetig"; fi
+}
+
+cmd_report() {
+    need_root
+    local f="$STATE/report-latest.txt"
+    [ -r "$f" ] || die "noch kein Bericht ($f)"
+    if [ -t 1 ] && command -v less >/dev/null; then less -R "$f"; else cat "$f"; fi
+}
+
+open_editor() {
+    local file="$1" ed c
+    ed="${VISUAL:-${EDITOR:-}}"
+    if [ -z "$ed" ]; then
+        for c in editor nano vi; do
+            if command -v "$c" >/dev/null; then ed="$c"; break; fi
+        done
+    fi
+    [ -n "$ed" ] || die "kein Editor gefunden (EDITOR setzen)"
+    testmode || [ -t 0 ] || die "kein Terminal fuer den Editor"
+    local -a parts
+    read -ra parts <<<"$ed"
+    "${parts[@]}" "$file"
+}
+
+check_whitelist() {
+    local n=0 bad=0 line id bis today
+    today="$(date +%F)"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%%#*}"
+        id="" bis=""
+        read -r id bis _ <<<"$line" || true
+        [ -n "$id" ] || continue
+        n=$((n + 1))
+        if ! [[ "$bis" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "  ohne gueltiges Ablaufdatum (gilt nicht): $id"
+            bad=$((bad + 1))
+        elif [[ "$bis" < "$today" ]]; then
+            echo "  abgelaufen am $bis (gilt nicht mehr): $id"
+            bad=$((bad + 1))
+        fi
+    done < "$1"
+    echo "Whitelist: $n Eintraege, davon $bad ohne Wirkung"
+}
+
+cmd_whitelist() {
+    need_root
+    [ -f "$IGNF" ] || die "$IGNF fehlt, zuerst: sf-cve install"
+    open_editor "$IGNF"
+    check_whitelist "$IGNF"
+    echo "Gilt ab dem naechsten Lauf. Pruefen: sf-cve dry-run"
+}
+
+check_settings() {
+    local f="$1" line bad=0
+    if [ "$(stat -c %a "$f")" != 600 ]; then
+        echo "  Rechte sind nicht 600, korrigiert"
+        chmod 600 "$f"
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%%#*}"
+        [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+        if ! [[ "$line" =~ ^[A-Z_][A-Z0-9_]*= ]]; then
+            echo "  Zeile ohne SCHLUESSEL=Wert: ${line%%=*}"
+            bad=$((bad + 1))
+        fi
+    done < "$f"
+    if kuma_set; then echo "Einstellungen: KUMA_PUSH_URL gesetzt"; else echo "Einstellungen: KUMA_PUSH_URL FEHLT"; fi
+    [ "$bad" -eq 0 ] || echo "$bad auffaellige Zeile(n)"
+}
+
+cmd_settings() {
+    need_root
+    [ -f "$ENVF" ] || die "$ENVF fehlt, zuerst: sf-cve install"
+    open_editor "$ENVF"
+    check_settings "$ENVF"
+    echo "Gilt ab dem naechsten Lauf. Pruefen: sf-cve dry-run"
+}
+
+usage() {
+    cat <<'EOF'
+sf-cve - Bedienung von sf-cve-check auf diesem Server (als root)
+
+BEFEHLE
+  install [Ordner]  Dateien aus dem Ordner (Standard: aktueller Ordner) installieren oder
+                    aktualisieren. Aus dem Repo-Ordner: bash sf-cve install
+                    Ueberschreibt nie die Einstellungen oder die Whitelist.
+  enable            Timer aktivieren (nur mit gesetzter KUMA_PUSH_URL)
+  run               Inventar und Pruefung jetzt starten, zeigt den Fortschritt
+  dry-run           Pruefung als sf-cve-check ohne Meldung und ohne Schreiben
+  status            Version, Timer, Inventar, letzter Lauf, Ausnahmen
+  report            letzten Bericht anzeigen
+  whitelist         Ausnahmen im Editor oeffnen und danach pruefen (Alias: ignore)
+  settings          Einstellungen im Editor oeffnen und danach pruefen
+  help              diese Hilfe
+
+DATEIEN
+  /etc/sf-cve-check.env      Einstellungen (root, 0600): Kuma-Push-URL und optionale Werte.
+                             Die Datei erklaert sich selbst, die Kommentare stammen aus der Vorlage.
+  /etc/sf-cve-check.ignore   Whitelist: bewusst hingenommene Befunde
+  /var/lib/sf-cve-check/     Bericht (report-latest.txt, .json) und Zustand (state.json)
+  /var/lib/sf-cve-inventory/ Inventar (inventory.json)
+
+WHITELIST
+  Eine Zeile je Ausnahme:  ID  Ablaufdatum  Grund
+    ID            CVE-/GHSA-Nummer, "komponente:ID" oder der Schluessel aus report-latest.json
+    Ablaufdatum   JJJJ-MM-TT, Pflicht. Danach meldet der Befund wieder.
+  So eng und so kurz befristet wie moeglich. Eine CVE-Nummer blendet jeden Befund aus, in dem
+  sie steht (bei Kerneln der ganze Sammelbefund). Beispiel:
+    nginx:CVE-2026-95101  2027-01-31  HTTP/3: kein QUIC-Listener
+
+TYPISCHER ABLAUF
+  Erstinstallation:  bash sf-cve install; sf-cve settings; sf-cve run; sf-cve dry-run; sf-cve enable
+  Update:            neue Dateien per scp in den Ordner, dann bash sf-cve install
+  Befund hinnehmen:  sf-cve whitelist, Zeile ergaenzen, sf-cve dry-run
+  Alarm verstehen:   sf-cve report
+EOF
+}
+
+case "${1:-}" in
+    install) shift; cmd_install "$@" ;;
+    enable)  cmd_enable ;;
+    run)     cmd_run ;;
+    dry-run) cmd_dry_run ;;
+    status)  cmd_status ;;
+    report)  cmd_report ;;
+    whitelist|ignore) cmd_whitelist ;;
+    settings) cmd_settings ;;
+    ""|-h|--help|help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

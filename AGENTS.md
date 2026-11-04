@@ -24,43 +24,30 @@ Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die T
 
 ## Installieren
 
-Auf **jedem** Server (Web-Server und Log-Server), als root:
+Auf **jedem** Server (Web-Server und Log-Server), als root. Die Dateien des Repos liegen vorher in einem Ordner auf dem Server (`scp`, z. B. `/tmp/sf-stackwatch`):
 
 ```bash
-mkdir -p /etc/sysusers.d                                    # fehlt auf manchen Servern (z.B. dem Web-Server)
-install -m 644 sf-cve-check.sysusers /etc/sysusers.d/sf-cve-check.conf
-systemd-sysusers /etc/sysusers.d/sf-cve-check.conf          # legt den System-User sf-cve-check an
-install -m 755 sf-cve-check.py /usr/local/sbin/
-install -m 644 sf-cve-inventory.service sf-cve-check.service sf-cve-check.timer /etc/systemd/system/
-install -m 600 -o root -g root sf-cve-check.env.example /etc/sf-cve-check.env   # dann Push-URL aus Kuma eintragen
-install -m 644 sf-cve-check.ignore.example /etc/sf-cve-check.ignore
-systemctl daemon-reload
-systemd-analyze security sf-cve-check.service | tail -1     # Bewertung der Haertung, zur Kontrolle
-
-# 1. Inventar als root sammeln (ohne Internet) und ansehen
-systemctl start sf-cve-inventory.service
-journalctl -u sf-cve-inventory -n 5 --no-pager
-python3 -m json.tool /var/lib/sf-cve-inventory/inventory.json | less
-
-# 2. Pruefung als sf-cve-check, erst ohne Meldung
-systemd-run --wait --pipe -p User=sf-cve-check -p EnvironmentFile=/etc/sf-cve-check.env \
-  /usr/bin/python3 -I /usr/local/sbin/sf-cve-check.py --inventory /var/lib/sf-cve-inventory/inventory.json --dry-run
-
-# 3. Scharf schalten
-systemctl enable --now sf-cve-check.timer
-systemctl start sf-cve-check.service                        # einmal sofort, startet das Inventar mit
-journalctl -t sf-cve-check -n 20 --no-pager
-cat /var/lib/sf-cve-check/report-latest.txt
+cd /tmp/sf-stackwatch
+bash sf-cve install          # kopiert alles, legt den User an; Env- und Ignore-Datei bleiben, wenn sie existieren
+sf-cve settings             # oeffnet /etc/sf-cve-check.env: KUMA_PUSH_URL (interne Adresse, z. B. http://10.10.0.1:3001/api/push/<Token>)
+sf-cve run                   # Inventar (als root, ohne Internet) und Pruefung, zeigt den Fortschritt
+sf-cve dry-run               # Pruefung als sf-cve-check ohne Meldung und ohne Schreiben
+sf-cve enable                # Timer aktivieren (nur mit gesetzter KUMA_PUSH_URL)
+sf-cve status                # Version, Timer, Inventar, letzter Lauf, Ausnahmen
+sf-cve report                # letzter Bericht
+sf-cve whitelist             # oeffnet /etc/sf-cve-check.ignore (Ausnahmen) und prueft die Zeilen danach
+sf-cve help                  # alle Befehle, Dateien und das Whitelist-Format
 ```
 
-- Der Timer startet nur `sf-cve-check.service`; der holt `sf-cve-inventory.service` vorher selbst dazu. Das Inventar hat keinen eigenen Timer.
-- Den Kuma-Monitor (`CVE | <host>`, Typ Push, Heartbeat 93600 s) erst aktivieren, wenn der Timer läuft.
-- `--dry-run` meldet nichts an Kuma, schreibt keinen Zustand, keinen Bericht und nichts ins syslog.
-- Schritt 2 ist nicht dasselbe wie der Lauf über die Unit (dort zusätzlich `ProtectHome` usw.), zeigt aber, ob User, Rechte und Quellen passen.
+- `sf-cve install` ist zugleich das Update: Es ersetzt Skript und Units, nie `/etc/sf-cve-check.env` und `/etc/sf-cve-check.ignore`. Es zeigt `Version alt -> neu`.
+- Der Timer startet nur `sf-cve-check.service`; der holt `sf-cve-inventory.service` vorher selbst dazu. Das Inventar hat keinen eigenen Timer. `systemctl is-active sf-cve-check` zeigt waehrenddessen `inactive`, solange das Inventar noch laeuft.
+- Den Kuma-Monitor (`CVE | <host>`, Typ Push, Heartbeat 93600 s) vor `sf-cve enable` anlegen. Die Push-URL nie in Chats oder ins Repo schreiben.
+- `sf-cve dry-run` meldet nichts an Kuma, schreibt keinen Zustand, keinen Bericht und nichts ins syslog. Er ist nicht dasselbe wie der Lauf ueber die Unit (dort zusaetzlich `ProtectHome` usw.), zeigt aber, ob User, Rechte und Quellen passen.
+- Von Hand geht dasselbe mit `install -m …` je Datei, siehe `sf-cve` (Funktion `cmd_install`). Dabei nie `install` auf die Env-Datei anwenden, wenn sie schon existiert: Es ueberschreibt die Push-URL.
 
 ## Typische Aufgaben
 
-- **Befund hinnehmen:** Zeile in `/etc/sf-cve-check.ignore` mit Ablaufdatum und Grund.
+- **Befund hinnehmen:** `sf-cve whitelist`, Zeile mit Ablaufdatum und Grund ergaenzen (`/etc/sf-cve-check.ignore`), danach `sf-cve dry-run`.
 - **nginx-Befund:** zuerst per `apt changelog nginx` bzw. CloudPanel-Changelog nachsehen, ob der Fix im `+clp`-Paket steckt, und ob das betroffene Modul genutzt wird.
 - **Bericht ansehen:** `/var/lib/sf-cve-check/report-latest.txt`, maschinenlesbar `report-latest.json`.
 - **Kuma meldet „unvollständig“:** Im Bericht oben unter „Unvollständig geprüft“ steht, welcher Teil fehlt. Bei „Einträge mit unerwarteter Form“ einer Site: die Site auf Kompromittierung prüfen, nicht die Meldung wegfiltern.
