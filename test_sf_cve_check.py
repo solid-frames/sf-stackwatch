@@ -368,7 +368,7 @@ class Evaluate(Base):
 
 
 class MainRun(Base):
-    def _main(self, *args, collected_at=None, write=True):
+    def _main(self, *args, collected_at=None, write=True, push_ok=True):
         inv = os.path.join(self.tmp, "inv.json")
         if write:
             data = dict(INVENTORY, collected_at=collected_at or sfc.now_utc().isoformat(timespec="seconds"))
@@ -377,7 +377,7 @@ class MainRun(Base):
         sys.argv = ["sf-cve-check.py", "--inventory", inv] + list(args)
         pushes = []
         orig_push = sfc.push
-        sfc.push = lambda url, status, msg, dry: pushes.append((status, msg)) or True
+        sfc.push = lambda url, status, msg, dry: pushes.append((status, msg)) or push_ok
         out = io.StringIO()
         try:
             with redirect_stdout(out):
@@ -414,6 +414,22 @@ class MainRun(Base):
         rc, out, pushes = self._main()
         self.assertEqual(pushes[-1][0], "down")
         self.assertIn("openssl", pushes[-1][1])
+
+    def test_failed_push_keeps_findings_unalerted(self):
+        os.environ["KUMA_PUSH_URL"] = "http://kuma.invalid/api/push/x"
+        try:
+            rc, out, pushes = self._main(push_ok=False)
+            self.assertEqual(rc, 2)
+            state = json.load(open(os.path.join(self.tmp, "state.json")))["findings"]
+            self.assertFalse(state["eol:mysql:8.0"].get("alerted"))
+            # Kuma ist wieder erreichbar: dieselben Befunde melden jetzt
+            rc, out, pushes = self._main()
+            self.assertEqual(pushes[-1][0], "down")
+            self.assertIn("neu", pushes[-1][1])
+            state = json.load(open(os.path.join(self.tmp, "state.json")))["findings"]
+            self.assertTrue(state["eol:mysql:8.0"]["alerted"])
+        finally:
+            os.environ.pop("KUMA_PUSH_URL", None)
 
     def test_stale_inventory(self):
         rc, out, pushes = self._main(collected_at="2026-01-01T00:00:00+00:00")
