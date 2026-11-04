@@ -40,7 +40,7 @@ Was wp-cli ausgibt, kommt aus der Site: `wp-config.php` und der Code der Site la
 
 | Bestandteil | Version aus | Quelle |
 |---|---|---|
-| Ubuntu-Pakete (Kernel, OpenSSL, OpenSSH, …) | `dpkg-query`, Herkunft aus `apt-cache policy` | OSV (`Ubuntu:24.04:LTS`, nach Quellpaket), dazu `apt-get -s` für anstehende Sicherheitsupdates |
+| Ubuntu-Pakete (Kernel, OpenSSL, OpenSSH, …) | `dpkg-query`, Herkunft aus `apt-cache policy` | OSV (`Ubuntu:24.04:LTS`, nach Quellpaket; Pakete aus Ubuntu Pro/ESM in `Ubuntu:Pro:24.04:LTS`), dazu `apt-get -s` für anstehende Sicherheitsupdates |
 | nginx (CloudPanel-Build) | `nginx -v` | nginx.org Security Advisories, endoflife.date |
 | PHP-FPM, jede installierte Version | `php-fpmX.Y -v`, Pools je Version | endoflife.date, WPVulnerability |
 | Percona/MySQL, Redis, Varnish, Docker | Binary bzw. `docker version` | endoflife.date, WPVulnerability (MySQL, Redis) |
@@ -54,7 +54,7 @@ Was wp-cli ausgibt, kommt aus der Site: `wp-config.php` und der Code der Site la
 
 ## Wann gemeldet wird
 
-Kuma wird rot bei einem neuen Befund mit Schweregrad ab `high`, bei jedem Treffer in CISA KEV (auch ohne Fix), bei EPSS ab 10 % und bei EOL einer genutzten Version. Jeder Befund meldet einmal (DOWN, beim nächsten Lauf UP), der Zustand steht in `/var/lib/sf-cve-check/state.json`. Ubuntu-Pakete und Plugins mit Auto-Update bekommen zwei Tage Schonfrist: Meldet so ein Befund, ist das Auto-Update hängen geblieben. Neue Releases ohne Lücke stehen nur im Bericht (`/var/lib/sf-cve-check/report-latest.txt`, je Lauf eine Datei, 30 werden behalten). Jeder Lauf pusht, das ist zugleich das Lebenszeichen (Heartbeat 26 h).
+Kuma wird rot bei einem neuen Befund mit Schweregrad ab `high`, bei jedem Treffer in CISA KEV (auch ohne Fix), bei EPSS ab 10 % und bei EOL einer genutzten Version. Jeder Befund meldet einmal (DOWN, beim nächsten Lauf UP), der Zustand steht in `/var/lib/sf-cve-check/state.json`. Ubuntu-Pakete und Plugins mit Auto-Update bekommen zwei Tage Schonfrist: Meldet so ein Befund, ist das Auto-Update hängen geblieben. Neue Releases ohne Lücke stehen nur im Bericht (`/var/lib/sf-cve-check/report-latest.txt`, je Lauf eine Datei, 30 werden behalten). Jeder Lauf pusht, das ist zugleich das Lebenszeichen (Heartbeat 26 h). Kuma benachrichtigt nur bei einem Wechsel: War der Monitor schon DOWN und kommt ein neuer Befund, schickt das Skript erst UP und dann DOWN. Ein Befund gilt erst als gemeldet, wenn Kuma den Push angenommen hat; sonst meldet er beim nächsten Lauf erneut. Stürzt das Skript ab, meldet ein Auffangblock DOWN mit Exit 2 (Exit 1 gilt in der Unit als Erfolg).
 
 Fällt eine Quelle aus, bricht nur dieser Teil ab; der Bericht nennt die Quelle. Ist keine Quelle erreichbar, meldet Kuma DOWN und das Skript endet mit Exit 2.
 

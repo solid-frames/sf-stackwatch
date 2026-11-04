@@ -17,7 +17,7 @@ Alle Quellen sind öffentlich und ohne Konto nutzbar, außer Wordfence (kostenlo
 
 | Quelle | Adresse | Wofür | Wie abgeglichen |
 |---|---|---|---|
-| **OSV** (Open Source Vulnerabilities, Google) mit den Daten von **Ubuntu Security** (UBUNTU-CVE, USN) | `https://api.osv.dev/v1/querybatch`, `/v1/query`, Ökosystem `Ubuntu:24.04:LTS` | alle Pakete aus dem Ubuntu-Archiv: Kernel, OpenSSL, OpenSSH, curl, Redis aus Ubuntu usw. | je Quellpaket mit installierter Debian-Version; betroffen, wenn die Version im Bereich liegt, mit Fix-Version von Ubuntu. CVEs ohne Ubuntu-Fix werden gesammelt, melden aber nur bei KEV |
+| **OSV** (Open Source Vulnerabilities, Google) mit den Daten von **Ubuntu Security** (UBUNTU-CVE, USN) | `https://api.osv.dev/v1/querybatch`, `/v1/query`, Ökosystem `Ubuntu:24.04:LTS`, für Pakete aus Ubuntu Pro (ESM) zusätzlich `Ubuntu:Pro:24.04:LTS` | alle Pakete aus dem Ubuntu-Archiv: Kernel, OpenSSL, OpenSSH, curl, Redis aus Ubuntu usw. | je Quellpaket mit installierter Debian-Version; betroffen, wenn die Version im Bereich liegt, mit Fix-Version von Ubuntu. CVEs ohne Ubuntu-Fix werden gesammelt, melden aber nur bei KEV |
 | **apt** (lokal, kein Netz) | `apt-get -s dist-upgrade` | anstehende Updates aus `*-security` | Sicherheitsupdate liegt bereit, aber nicht installiert |
 | **nginx Security Advisories** | `https://nginx.org/en/security_advisories.html` | nginx aus dem CloudPanel-Repo | Bereiche „Vulnerable“ / „Not vulnerable“ je Zweig (z. B. 1.30.x) |
 | **WPVulnerability** | `https://www.wpvulnerability.net/{core,plugin,theme,php,mysql,redis}/…` | WordPress Core, Plugins, Themes; PHP, MySQL/Percona, Redis aus Fremd-Repos | Versionsbereich je Eintrag (`min/max_version`, Operator), Fix-Version, „unfixed“ |

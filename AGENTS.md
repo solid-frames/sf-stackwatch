@@ -39,6 +39,7 @@ sf-cve whitelist             # oeffnet /etc/sf-cve-check.ignore (Ausnahmen) und 
 sf-cve help                  # alle Befehle, Dateien und das Whitelist-Format
 ```
 
+- `sf-cve install` prüft die Quelldateien: Sie müssen root oder dem aufrufenden User gehören und dürfen nicht für alle schreibbar sein. Besser einen Ordner unter `/root` oder dem eigenen Home nehmen als `/tmp`.
 - `sf-cve install` ist zugleich das Update: Es ersetzt Skript und Units, nie `/etc/sf-cve-check.env` und `/etc/sf-cve-check.ignore`. Es zeigt `Version alt -> neu`.
 - Der Timer startet nur `sf-cve-check.service`; der holt `sf-cve-inventory.service` vorher selbst dazu. Das Inventar hat keinen eigenen Timer. `systemctl is-active sf-cve-check` zeigt waehrenddessen `inactive`, solange das Inventar noch laeuft.
 - Den Kuma-Monitor (`CVE | <host>`, Typ Push, Heartbeat 93600 s) vor `sf-cve enable` anlegen. Die Push-URL nie in Chats oder ins Repo schreiben.

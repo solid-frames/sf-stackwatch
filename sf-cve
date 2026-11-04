@@ -38,6 +38,21 @@ FILES=(sf-cve sf-cve-check.py sf-cve-check.sysusers sf-cve-inventory.service
 
 die() { echo "Fehler: $*" >&2; exit 1; }
 
+# Was root installiert, muss von root oder vom aufrufenden User stammen und darf nicht fuer alle
+# schreibbar sein. Sonst koennte ein anderer lokaler User (z. B. ueber /tmp) Dateien unterschieben,
+# die als root laufen.
+safe_source() {
+    local p="$1" owner perm
+    owner="$(stat -c %u "$p")"
+    perm="$(stat -c %a "$p")"
+    if [ "$owner" != 0 ] && [ "$owner" != "$(id -u)" ] && [ "$owner" != "${SUDO_UID:--1}" ]; then
+        die "$p gehoert uid $owner, nicht root oder dem aufrufenden User"
+    fi
+    case "${perm: -1}" in
+        2|3|6|7) die "$p ist fuer alle schreibbar (Modus $perm)" ;;
+    esac
+}
+
 testmode() { [ -n "$P" ]; }
 
 need_root() {
@@ -60,6 +75,10 @@ cmd_install() {
     local src="${1:-$PWD}" f
     for f in "${FILES[@]}"; do
         [ -f "$src/$f" ] || die "$src/$f fehlt (Ordner mit allen Dateien des Repos angeben)"
+    done
+    safe_source "$src"
+    for f in "${FILES[@]}"; do
+        safe_source "$src/$f"
     done
     python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$src/sf-cve-check.py" \
         || die "sf-cve-check.py hat Syntaxfehler, nichts installiert"
@@ -218,16 +237,18 @@ cmd_whitelist() {
 }
 
 check_settings() {
-    local f="$1" line bad=0
+    local f="$1" line bad=0 nr=0
     if [ "$(stat -c %a "$f")" != 600 ]; then
         echo "  Rechte sind nicht 600, korrigiert"
         chmod 600 "$f"
     fi
     while IFS= read -r line || [ -n "$line" ]; do
+        nr=$((nr + 1))
         line="${line%%#*}"
         [[ "$line" =~ ^[[:space:]]*$ ]] && continue
         if ! [[ "$line" =~ ^[A-Z_][A-Z0-9_]*= ]]; then
-            echo "  Zeile ohne SCHLUESSEL=Wert: ${line%%=*}"
+            # nur die Nummer: die Zeile koennte ein Stueck der Push-URL enthalten
+            echo "  Zeile $nr ohne SCHLUESSEL=Wert"
             bad=$((bad + 1))
         fi
     done < "$f"

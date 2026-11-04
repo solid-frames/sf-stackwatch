@@ -55,6 +55,14 @@ echo 'def (' >> "$T/kaputt/sf-cve-check.py"
 if bash "$REPO/sf-cve" install "$T/kaputt" 2>/dev/null; then fail "Syntaxfehler akzeptiert"; fi
 grep -q 'def ($' "$SF_CVE_PREFIX/usr/local/sbin/sf-cve-check.py" && fail "kaputtes Skript installiert"
 
+# 5b. Quelldateien, die fuer alle schreibbar sind, werden nicht installiert
+rm -rf "$T/offen"; mkdir "$T/offen"
+cp "$REPO"/sf-cve* "$T/offen/"
+chmod 666 "$T/offen/sf-cve-check.py"
+if bash "$REPO/sf-cve" install "$T/offen" 2>/dev/null; then fail "fuer alle schreibbare Datei akzeptiert"; fi
+chmod 644 "$T/offen/sf-cve-check.py"; chmod 777 "$T/offen"
+if bash "$REPO/sf-cve" install "$T/offen" 2>/dev/null; then fail "fuer alle schreibbarer Ordner akzeptiert"; fi
+
 # 6. whitelist und settings: Editor wird geoeffnet, danach wird geprueft (hier ein Muster-Editor)
 cat > "$T/ed.sh" <<'ED'
 #!/usr/bin/env bash
@@ -73,7 +81,8 @@ chmod 644 "$SF_CVE_PREFIX/etc/sf-cve-check.env"
 out="$(EDIT_LINES='kaputt' bash "$REPO/sf-cve" settings)"
 [ "$(mode "$SF_CVE_PREFIX/etc/sf-cve-check.env")" = 600 ] || fail "settings stellt 0600 nicht her"
 grep -q 'korrigiert' <<<"$out" || fail "settings meldet Rechte nicht"
-grep -q 'Zeile ohne SCHLUESSEL=Wert: kaputt' <<<"$out" || fail "settings meldet kaputte Zeile nicht"
+grep -Eq 'Zeile [0-9]+ ohne SCHLUESSEL=Wert' <<<"$out" || fail "settings meldet kaputte Zeile nicht"
+if grep -q kaputt <<<"$out"; then fail "settings gibt Zeileninhalt aus"; fi
 grep -q 'KUMA_PUSH_URL gesetzt' <<<"$out" || fail "settings: URL nicht erkannt"
 if grep -q -e geheim -e TOKEN123 <<<"$out"; then fail "settings gibt die URL aus"; fi
 

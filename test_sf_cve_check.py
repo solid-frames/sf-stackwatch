@@ -206,6 +206,9 @@ INVENTORY = {
 }
 
 
+SAFE_UID = os.getuid() or __import__("pwd").getpwnam("nobody").pw_uid
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self._orig = sfc.Sources._open
@@ -415,6 +418,22 @@ class MainRun(Base):
         self.assertEqual(pushes[-1][0], "down")
         self.assertIn("openssl", pushes[-1][1])
 
+    def test_up_before_down_when_monitor_is_already_down(self):
+        rc, out, pushes = self._main()
+        self.assertEqual([p[0] for p in pushes], ["down"])       # vorher UP: kein Zwischen-UP noetig
+        path = os.path.join(self.tmp, "state.json")
+        state = json.load(open(path))
+        self.assertEqual(state["last_status"], "down")
+        # ein weiterer Befund wird neu: Monitor ist schon DOWN, also erst UP, dann DOWN
+        state["findings"]["eol:mysql:8.0"]["alerted"] = False
+        json.dump(state, open(path, "w"))
+        rc, out, pushes = self._main()
+        self.assertEqual([p[0] for p in pushes], ["up", "down"])
+        # kein neuer Befund: nur UP
+        rc, out, pushes = self._main()
+        self.assertEqual([p[0] for p in pushes], ["up"])
+        self.assertEqual(json.load(open(path))["last_status"], "up")
+
     def test_failed_push_keeps_findings_unalerted(self):
         os.environ["KUMA_PUSH_URL"] = "http://kuma.invalid/api/push/x"
         try:
@@ -554,7 +573,9 @@ class AuditRun1(Base):
         self.assertEqual(site["core"], "6.9.1")
         self.assertEqual([p["name"] for p in site["plugins"]], ["ok-plugin"])
         self.assertEqual(site["themes"], [])
-        self.assertEqual(len(errors), 1)
+        # ein verworfener Plugin-Eintrag und eine Theme-Ausgabe, die keine Liste ist (= Fehlschlag)
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(any("Theme-Liste fehlgeschlagen" in e for e in errors))
         # Kern-Version mit fremdem Text in der letzten Zeile: Site wird nicht erfasst, aber gemeldet
         sfc._wp = lambda root, user, args: (0, "6.9.1 <script>")
         try:
@@ -577,14 +598,125 @@ class AuditRun1(Base):
                 raise AttributeError("x")
             return {"site": "b.de", "core": "6.9.1", "plugins": [], "themes": []}
         sfc._wp_site = boom
+        orig_uid = sfc.docroot_owner_uid
+        sfc.docroot_owner_uid = lambda root: SAFE_UID
         try:
             errors = []
             sites = sfc.inv_wordpress(sfc.Config(), [], errors)
         finally:
             sfc._wp_site = orig
+            sfc.docroot_owner_uid = orig_uid
             os.environ.pop("WP_GLOB")
         self.assertEqual([s["site"] for s in sites], ["b.de"])
         self.assertTrue(any("a.de" in e and "abgebrochen" in e for e in errors))
+
+    def test_wp_list_failure_is_an_error_not_an_empty_list(self):
+        for rc in (1, 124, 125):
+            orig = sfc._wp
+            sfc._wp = lambda root, user, args, rc=rc: (0, "6.5.2\n") if args[0] == "core" else (rc, "")
+            try:
+                errors = []
+                site = sfc._wp_site("/home/a/htdocs/a.de", "a", "--fields=x", errors)
+            finally:
+                sfc._wp = orig
+            self.assertEqual(site["plugins"], [])
+            self.assertTrue(any("Plugin-Liste fehlgeschlagen" in e for e in errors), rc)
+            self.assertTrue(any("Theme-Liste fehlgeschlagen" in e for e in errors), rc)
+        # eine leere, aber gueltige Liste ist kein Fehler
+        sfc._wp = lambda root, user, args: (0, "6.5.2\n") if args[0] == "core" else (0, "[]")
+        try:
+            errors = []
+            sfc._wp_site("/home/a/htdocs/a.de", "a", "--fields=x", errors)
+        finally:
+            sfc._wp = orig
+        self.assertEqual(errors, [])
+
+    def test_docroot_symlink_and_root_owner_are_refused(self):
+        tmp = tempfile.mkdtemp()
+        real = os.path.join(tmp, "real")
+        os.makedirs(real)
+        open(os.path.join(real, "wp-config.php"), "w").close()
+        os.symlink(real, os.path.join(tmp, "link"))
+        self.assertIsNone(sfc.docroot_owner_uid(os.path.join(tmp, "link")))
+        self.assertIsNotNone(sfc.docroot_owner_uid(real))
+        os.environ["WP_GLOB"] = os.path.join(tmp, "*", "wp-config.php")
+        called = []
+        orig_site, orig_uid = sfc._wp_site, sfc.docroot_owner_uid
+        sfc._wp_site = lambda root, user, fields, errors: called.append(user)
+        try:
+            for fake, text in ((None, "Symlink"), (0, "gehoert root")):
+                sfc.docroot_owner_uid = lambda root, fake=fake: fake
+                errors, called[:] = [], []
+                sfc.inv_wordpress(sfc.Config(), [], errors)
+                self.assertEqual(called, [], text)
+                self.assertTrue(any(text in e for e in errors), text)
+        finally:
+            sfc._wp_site, sfc.docroot_owner_uid = orig_site, orig_uid
+            os.environ.pop("WP_GLOB")
+
+    def test_apt_failure_is_an_inventory_error(self):
+        orig = sfc.run
+        try:
+            for rc in (124, 100, 127):
+                sfc.run = lambda cmd, timeout=120, user=None, max_bytes=None, rc=rc: (rc, "")
+                with self.assertRaises(sfc.PartFailed) as cm:
+                    sfc.inv_apt_pending()
+                self.assertIn("rc %d" % rc, str(cm.exception))
+        finally:
+            sfc.run = orig
+
+    def test_source_200_with_error_or_new_shape_is_reported(self):
+        cfg = sfc.Config()
+        src = sfc.Sources(cfg)
+        fnd = sfc.Findings()
+        src.get = lambda *a, **k: {"error": 1, "data": None, "message": "x"}
+        sfc.wpv_check("plugin", "x", "1.0", src, fnd, "plugin x", "a.de", True, "wp-plugin")
+        self.assertIn("wpvulnerability", src.errors)
+        self.assertNotIn("wpvulnerability", src.dead)          # sperrt nicht die ganze Quelle
+        # bekannter Normalfall: unbekanntes Plugin = error 0 und leere Daten, kein Fehler
+        src = sfc.Sources(cfg)
+        src.get = lambda *a, **k: {"error": 0, "data": {"vulnerability": None}}
+        sfc.wpv_check("plugin", "x", "1.0", src, fnd, "plugin x", "a.de", True, "wp-plugin")
+        self.assertEqual(src.errors, {})
+        # endoflife.date: Antwort ohne erwartete Struktur
+        src = sfc.Sources(cfg)
+        src.get = lambda *a, **k: {"schema_version": "1.2.0", "umbenannt": []}
+        sfc.check_endoflife("php", "8.1.0", ["php"], src, fnd, "panel")
+        self.assertIn("endoflife.date", src.errors)
+
+    def test_ubuntu_pro_packages_are_checked_in_the_pro_ecosystem(self):
+        asked = {}
+
+        class Src:
+            errors = {}
+
+            def get(self, source, url, data=None, **kw):
+                for q in (data or {}).get("queries", []):
+                    asked.setdefault(q["package"]["ecosystem"], []).append(q["package"]["name"])
+                return {"results": [{} for _ in (data or {}).get("queries", [])]}
+        inv = {"os": {"id": "ubuntu", "version": "24.04"}, "host": "x", "packages": [
+            {"name": "curl", "source": "curl", "version": "1", "source_version": "1", "origin": "Ubuntu"},
+            {"name": "jq", "source": "jq", "version": "2", "source_version": "2", "origin": "UbuntuESMApps"},
+            {"name": "nginx", "source": "nginx", "version": "3", "source_version": "3",
+             "origin": "packages-v1.cloudpanel.io"}]}
+        sfc.check_ubuntu(inv, Src(), sfc.Findings())
+        self.assertEqual(asked, {"Ubuntu:24.04:LTS": ["curl"], "Ubuntu:Pro:24.04:LTS": ["jq"]})
+        self.assertTrue(sfc.ubuntu_origin("UbuntuESM") and sfc.ubuntu_origin("UbuntuESMApps"))
+        self.assertFalse(sfc.ubuntu_origin("CloudPanel") or sfc.ubuntu_origin(None))
+
+    def test_crash_in_main_pushes_down_and_exits_2(self):
+        pushes = []
+        orig_main, orig_push = sfc._main, sfc.push
+        sfc._main = lambda: 1 / 0
+        sfc.push = lambda url, status, msg, dry: pushes.append((status, msg)) or True
+        sys.argv = ["sf-cve-check.py"]
+        try:
+            rc = sfc.main()
+        finally:
+            sfc._main, sfc.push = orig_main, orig_push
+        self.assertEqual(rc, 2)
+        self.assertEqual(pushes[-1][0], "down")
+        self.assertIn("abgestuerzt (ZeroDivisionError)", pushes[-1][1])
 
     def test_wp_time_budget(self):
         tmp = tempfile.mkdtemp()
