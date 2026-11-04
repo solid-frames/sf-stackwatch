@@ -584,14 +584,17 @@ class AuditRun1(Base):
         self.assertTrue(any("Zeitbudget" in e for e in errors))
 
     def test_collect_part_failure(self):
-        orig = sfc.inv_containers
+        # Pakete fest vorgeben: der Test soll auch ohne dpkg laufen (Fedora, CI-Runner ohne Debian)
+        fake_pkg = [{"name": "x", "version": "1", "source": "x", "source_version": "1", "origin": "Ubuntu"}]
+        orig = sfc.inv_containers, sfc.inv_packages
         sfc.inv_containers = lambda: 1 / 0
+        sfc.inv_packages = lambda warnings: fake_pkg
         try:
             inv = sfc.collect_inventory(sfc.Config(), with_wp=False)
         finally:
-            sfc.inv_containers = orig
+            sfc.inv_containers, sfc.inv_packages = orig
         self.assertEqual(inv["containers"], [])
-        self.assertTrue(inv["packages"])
+        self.assertEqual(inv["packages"], fake_pkg)       # andere Teile laufen weiter
         self.assertIn("Inventar Container abgebrochen (ZeroDivisionError)", inv["errors"])
 
 
