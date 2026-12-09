@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die Teile zusammenhängen, steht in [ARCHITECTURE.md](ARCHITECTURE.md). Für alles, was den Server selbst betrifft, gelten die Regeln aus `AGENTS.md` im Repo `cloudpanel-wp-vhost`.
+Anleitung für KI-Agenten (und Menschen), die in diesem Repo arbeiten. Wie die Teile zusammenhängen, steht in [ARCHITECTURE.md](ARCHITECTURE.md). Für alles, was den Server selbst betrifft, gelten die Regeln aus `AGENTS.md` im Repo `sf-server-config`.
 
 ## Harte Regeln
 
