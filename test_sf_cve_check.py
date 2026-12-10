@@ -248,6 +248,16 @@ class Versions(unittest.TestCase):
         self.assertEqual(sfc.vcmp("v1.7.3", "1.7.3"), 0)
         self.assertEqual(sfc.vcmp("6.9", "6.9.0"), 0)
 
+    def test_pick_fixes(self):
+        # Fix aus dem eigenen Zweig zuerst, nicht der erste der Liste
+        self.assertEqual(sfc.pick_fixes("1.8.2", ["1.7.8", "1.8.3"])[0], "1.8.3")
+        self.assertEqual(sfc.pick_fixes("1.7.2", ["1.7.8", "1.8.3"])[0], "1.7.8")
+        # kein Fix im eigenen Zweig: naechsthoehere Version
+        self.assertEqual(sfc.pick_fixes("1.9.0", ["1.7.8", "2.0.1"])[0], "2.0.1")
+        # eine Angabe oder keine Version: unveraendert
+        self.assertEqual(sfc.pick_fixes("1.8.2", ["1.8.3"]), ["1.8.3"])
+        self.assertEqual(sfc.pick_fixes(None, ["1.7.8", "1.8.3"]), ["1.7.8", "1.8.3"])
+
     def test_dpkg(self):
         self.assertLess(sfc.dpkg_cmp("3.0.13-0ubuntu3.4", "3.0.13-0ubuntu3.6"), 0)
         self.assertLess(sfc.dpkg_cmp("1.0~rc1-1", "1.0-1"), 0)
