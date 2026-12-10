@@ -7,7 +7,7 @@ Prüft täglich, ob der Stack von Solid Frames von bekannten Sicherheitslücken 
 - **Was es ausgibt:** Bericht in `/var/lib/sf-cve-check/`, Zeilen ins syslog (landen in VictoriaLogs), Meldung an einen Kuma-Push-Monitor.
 - **Mit welchen Rechten:** Das Inventar sammelt ein root-Lauf ohne Internet, die Prüfung macht ein eigener System-User ohne Rechte. Daten aus dem Internet werden nie als root verarbeitet.
 
-Stand: übernommen aus `cloudpanel-wp-vhost` (dort nie ausgerollt), noch auf keinem Server installiert.
+Stand: übernommen aus `sf-server-config` (früher `cloudpanel-wp-vhost`; dort nie ausgerollt), noch auf keinem Server installiert.
 
 ## Quellen
 

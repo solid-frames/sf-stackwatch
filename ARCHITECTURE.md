@@ -2,7 +2,7 @@
 
 Stand: 02.11.2026
 
-`sf-cve-check.py` läuft einmal am Tag auf dem Web-Server und auf dem Log-Server. Es liest aus, was installiert ist, gleicht das mit öffentlichen Quellen ab und meldet an einen Push-Monitor in Kuma (je Host einer, `CVE | <host>`). Es installiert und ändert nichts. Wie die Server aufgebaut sind, steht im Repo `cloudpanel-wp-vhost`.
+`sf-cve-check.py` läuft einmal am Tag auf dem Web-Server und auf dem Log-Server. Es liest aus, was installiert ist, gleicht das mit öffentlichen Quellen ab und meldet an einen Push-Monitor in Kuma (je Host einer, `CVE | <host>`). Es installiert und ändert nichts. Wie die Server aufgebaut sind, steht im Repo `sf-server-config`.
 
 ## Rechte: zwei Läufe
 
