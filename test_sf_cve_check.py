@@ -81,9 +81,18 @@ GH_ADV = {
     ],
     "crowdsecurity/crowdsec": [],
     "VictoriaMetrics/VictoriaLogs": [],
+    "invoiceninja/invoiceninja": [
+        {"ghsa_id": "GHSA-wxyz-1234-abcd", "cve_id": "CVE-2026-44001", "severity": "high",
+         "summary": "SSRF beim PDF-Rendering", "html_url": "https://github.com/x",
+         "cvss": {"score": 8.1},
+         "vulnerabilities": [{"package": {"ecosystem": "composer", "name": "invoiceninja/invoiceninja"},
+                              "vulnerable_version_range": "< 5.13.27",
+                              "patched_versions": "5.13.27"}]},
+    ],
 }
 GH_REL = {"louislam/uptime-kuma": "2.0.3", "crowdsecurity/crowdsec": "v1.7.3",
-          "VictoriaMetrics/VictoriaLogs": "v1.53.0"}
+          "VictoriaMetrics/VictoriaLogs": "v1.53.0",
+          "invoiceninja/invoiceninja": "v5.14.1"}
 
 OSV_DETAIL = {
     "openssl": [
@@ -189,6 +198,8 @@ INVENTORY = {
         {"name": "uptime-kuma", "image": "louislam/uptime-kuma", "tag": "2.0.2", "version": "2.0.2"},
         {"name": "victorialogs", "image": "victoriametrics/victoria-logs", "tag": "v1.53.0",
          "version": "1.53.0"},
+        {"name": "debian-app-1", "image": "invoiceninja/invoiceninja-debian", "tag": "5.13.20",
+         "version": "5.13.20"},
         {"name": "watchtower", "image": "containrrr/watchtower", "tag": "latest", "version": None},
     ],
     "wordpress": [
@@ -316,6 +327,10 @@ class Evaluate(Base):
         self.assertEqual(k["fixed"], "2.0.3")
         self.assertTrue(k["kev"])
         self.assertIn("release:crowdsec:1.7.3", keys)
+        # Invoice Ninja: Advisory trifft 5.13.20 (Fix 5.13.27), neueres Release 5.14.1
+        i = fnd.items["invoiceninja:CVE-2026-44001"]
+        self.assertEqual(i["fixed"], "5.13.27")
+        self.assertIn("release:invoiceninja:5.14.1", keys)
         self.assertFalse(any(k.startswith("release:victorialogs") for k in keys))
         self.assertTrue(any("watchtower" in n for n in notes))
         # WordPress: gleiche Luecke auf zwei Sites = ein Befund mit beiden Versionen
